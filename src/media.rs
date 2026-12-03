@@ -182,7 +182,7 @@ pub fn check_tools() -> Result<Tools> {
     let mut help = HashMap::new();
     for codec in VideoCodec::ALL
         .into_iter()
-        .filter(|codec| codec.configurable() && encoders.contains(codec.encoder()))
+        .filter(|codec| encoders.contains(codec.encoder()))
     {
         let result = command("ffmpeg")
             .args([

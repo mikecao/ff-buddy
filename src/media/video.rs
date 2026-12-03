@@ -254,6 +254,35 @@ pub fn preset_default(codec: VideoCodec) -> &'static str {
     if codec.nvenc() { "p4" } else { "medium" }
 }
 
+pub fn depth_choices(codec: VideoCodec, help: &EncoderHelp) -> Choices {
+    let ten_pixel = if codec.nvenc() {
+        "p010le"
+    } else {
+        "yuv420p10le"
+    };
+    if !help.pixels.contains(ten_pixel)
+        || (codec == VideoCodec::NvH264 && !help.choices.contains("high10"))
+    {
+        EIGHT_BIT
+    } else if codec == VideoCodec::H265 && help.pixels.contains("yuv420p12le") {
+        TWELVE_BIT
+    } else {
+        TEN_BIT
+    }
+}
+
+pub fn output_depth(choices: Choices, requested: Option<&str>) -> &'static str {
+    let supported = |wanted: &str| {
+        choices
+            .iter()
+            .find_map(|&(depth, _)| (depth == wanted).then_some(depth))
+    };
+    requested
+        .and_then(supported)
+        .or_else(|| supported("10"))
+        .unwrap_or("8")
+}
+
 pub fn fields(
     codec: VideoCodec,
     mode: &str,
@@ -317,20 +346,6 @@ pub fn fields(
         field("-tune", "Tune", Menu(tunes), true);
     }
 
-    let ten_pixel = if nv { "p010le" } else { "yuv420p10le" };
-    let depth_choices = if codec == VideoCodec::H265
-        && help.pixels.contains("yuv420p12le")
-        && help.pixels.contains(ten_pixel)
-    {
-        TWELVE_BIT
-    } else if help.pixels.contains(ten_pixel)
-        && (codec != VideoCodec::NvH264 || help.choices.contains("high10"))
-    {
-        TEN_BIT
-    } else {
-        EIGHT_BIT
-    };
-    field("depth", "Output depth", Menu(depth_choices), false);
     let profiles = match (h264, depth) {
         (true, "10") => X264_10_PROFILES,
         (true, _) => X264_PROFILES,
@@ -615,6 +630,10 @@ impl VideoArguments {
         join: bool,
     ) -> Result<Self> {
         let codec = settings.video;
+        let depth = output_depth(
+            depth_choices(codec, help),
+            values.get("depth").map(String::as_str),
+        );
         let mut result = Self {
             args: vec!["-c:v".into(), codec.encoder().into()],
             params: Vec::new(),
@@ -623,14 +642,19 @@ impl VideoArguments {
             } else {
                 "-x265-params"
             },
-            pixel_format: "yuv420p",
+            pixel_format: match (codec.nvenc(), depth) {
+                (true, "10") => "p010le",
+                (false, "10") => "yuv420p10le",
+                (false, "12") => "yuv420p12le",
+                _ => "yuv420p",
+            },
             two_pass: false,
         };
         if codec == VideoCodec::Copy {
             return Ok(result);
         }
         if codec.configurable() {
-            result.configure(codec, values, help, join)?;
+            result.configure(codec, depth, values, help, join)?;
         } else {
             let crf = match codec {
                 VideoCodec::Vp9 => settings.quality.crf([24, 32, 38]),
@@ -659,6 +683,7 @@ impl VideoArguments {
     fn configure(
         &mut self,
         codec: VideoCodec,
+        depth: &str,
         values: &Values,
         help: &EncoderHelp,
         join: bool,
@@ -668,7 +693,6 @@ impl VideoArguments {
         let mode = values
             .get("mode")
             .map_or(rate_default(codec), String::as_str);
-        let depth = values.get("depth").map_or("8", String::as_str);
         let fields = fields(codec, mode, depth, help, join);
         let mut checked = HashMap::new();
         for field in &fields {
@@ -686,12 +710,6 @@ impl VideoArguments {
             checked.insert(field.key, field.argument(value)?);
         }
         let get = |key| checked.get(key).map_or("", String::as_str);
-        self.pixel_format = match (nv, depth) {
-            (true, "10") => "p010le",
-            (false, "10") => "yuv420p10le",
-            (false, "12") => "yuv420p12le",
-            _ => "yuv420p",
-        };
         match mode {
             "crf" => self.arg("-crf", get("quality")),
             "abr" | "two-pass" => self.arg("-b:v", format!("{}k", get("bitrate"))),
@@ -772,8 +790,8 @@ impl VideoArguments {
                 continue;
             }
             match field.key {
-                "mode" | "quality" | "bitrate" | "qp" | "depth" | "maxrate" | "bufsize"
-                | "-init_qpI" | "-init_qpP" | "-init_qpB" => {}
+                "mode" | "quality" | "bitrate" | "qp" | "maxrate" | "bufsize" | "-init_qpI"
+                | "-init_qpP" | "-init_qpB" => {}
                 "extra" => self.params.push(value.to_owned()),
                 "-profile" => self.arg("-profile:v", value),
                 "-level" => self.arg("-level:v", value),

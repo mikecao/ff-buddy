@@ -609,6 +609,7 @@ impl Recoder {
                         .map(|codec| (codec, codec.label().to_owned())),
                     |view, codec| view.output.video = codec, cx,
                 )))
+                .children(self.output_depth_setting(settings.video, cx))
                 .when(matches!(settings.video, VideoCodec::Vp9 | VideoCodec::Av1), |group| {
                     group.child(setting_row("Video quality", self.option_menu(
                         "video-quality", settings.quality,

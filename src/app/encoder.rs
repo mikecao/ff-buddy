@@ -37,8 +37,8 @@ impl EncoderForm {
             .map_or(video::rate_default(codec), String::as_str)
     }
 
-    fn depth(&self) -> &str {
-        self.choices.get("depth").map_or("8", String::as_str)
+    fn requested_depth(&self) -> Option<&str> {
+        self.choices.get("depth").map(String::as_str)
     }
 }
 
@@ -69,7 +69,7 @@ impl Recoder {
         let fields = video::fields(
             codec,
             form.mode(codec),
-            form.depth(),
+            video::output_depth(video::depth_choices(codec, help), form.requested_depth()),
             help,
             self.operation == Operation::Join,
         );
@@ -114,6 +114,41 @@ impl Recoder {
         )
     }
 
+    pub(super) fn output_depth_setting(
+        &self,
+        codec: VideoCodec,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let choices = video::depth_choices(codec, self.encoder_help(codec)?);
+        let requested = self
+            .encoders
+            .get(&codec)
+            .and_then(EncoderForm::requested_depth);
+        let selected = video::output_depth(choices, requested);
+        if let [(_, label)] = choices {
+            return Some(setting_row("Output depth", caption(*label)));
+        }
+
+        Some(setting_row(
+            "Output depth",
+            self.option_menu(
+                "depth",
+                selected,
+                choices
+                    .iter()
+                    .map(|&(value, label)| (value, label.to_owned())),
+                move |view, depth| {
+                    let form = view.encoders.entry(codec).or_default();
+                    form.choices.insert("depth", depth.to_owned());
+                    if depth != selected {
+                        form.choices.remove("-profile");
+                    }
+                },
+                cx,
+            ),
+        ))
+    }
+
     pub(super) fn encoder_settings(&self, settings: OutputSettings, cx: &Context<Self>) -> Div {
         let codec = settings.video;
         let Some(form) = self.encoders.get(&codec) else {
@@ -130,7 +165,7 @@ impl Recoder {
         let fields = video::fields(
             codec,
             form.mode(codec),
-            form.depth(),
+            video::output_depth(video::depth_choices(codec, help), form.requested_depth()),
             help,
             self.operation == Operation::Join,
         );
@@ -245,9 +280,6 @@ impl Recoder {
                     move |view, value| {
                         if let Some(form) = view.encoders.get_mut(&codec) {
                             form.choices.insert(key, value.to_owned());
-                            if key == "depth" {
-                                form.choices.remove("-profile");
-                            }
                         }
                         view.outcome = Outcome::Idle;
                     },

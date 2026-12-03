@@ -37,7 +37,7 @@ Exports show progress and can be cancelled. Recoder protects existing output fil
 
 ## Encoder settings
 
-- **Video** covers x264 (H.264), x265 (HEVC), VP9, AV1, and the NVENC encoders available in your FFmpeg build. **Advanced video** exposes options such as rate control, presets, bit depth, profile, AQ, lookahead, and GOP structure. Use **Copy video arguments** to inspect the FFmpeg options Recoder generates.
+- **Video** covers x264 (H.264), x265 (HEVC), VP9, AV1, and the NVENC encoders available in your FFmpeg build. **Output depth** sits below **Video codec** and defaults to 10-bit when the encoder supports it. **Advanced video** exposes options such as profile, AQ, lookahead, and GOP structure. Use **Copy video arguments** to inspect the FFmpeg options Recoder generates.
 - **Audio** can copy existing streams, omit audio, or encode to AAC, AC-3, E-AC-3, FLAC, MP3, Opus, or Vorbis, depending on the output container. You can select one or all source audio tracks for single-clip exports and set a bitrate for lossy encoding.
 - **NVENC** requires an NVIDIA GPU and driver that support the selected codec and settings. Use `ffmpeg -encoders` to see the encoders in your build. For encoder-specific switches, use `ffmpeg -h encoder=hevc_nvenc` or substitute the encoder you want to check.
 
