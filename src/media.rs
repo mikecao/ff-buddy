@@ -11,9 +11,12 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -316,11 +319,69 @@ pub struct Export {
     pub destination: PathBuf,
 }
 
-#[derive(Default)]
 pub struct ExportState {
     pub cancelled: AtomicBool,
-    // 0 means indeterminate, 1 through 101 represent 0 through 100 percent.
-    pub progress: AtomicU32,
+    started: Instant,
+    progress: Mutex<ExportProgress>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct ExportProgress {
+    pub frames: u64,
+    pub fraction: Option<f64>,
+    pub part: Option<u8>,
+    pub pass: Option<u8>,
+}
+
+impl ExportState {
+    pub fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            started: Instant::now(),
+            progress: Mutex::new(ExportProgress::default()),
+        }
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub fn progress(&self) -> ExportProgress {
+        *self.progress.lock().expect("export progress lock")
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProgressSpan {
+    total: f64,
+    offset: f64,
+    length: f64,
+    part: Option<u8>,
+}
+
+impl ProgressSpan {
+    fn whole(duration: f64) -> Self {
+        Self {
+            total: duration,
+            offset: 0.0,
+            length: duration,
+            part: None,
+        }
+    }
+
+    fn fraction(self, seconds: f64, pass: Option<u8>) -> Option<f64> {
+        if self.total <= 0.0 {
+            return None;
+        }
+        let seconds = seconds.clamp(0.0, self.length);
+        // Count each pass as half the work for its part of the video.
+        let done = match pass {
+            Some(1) => seconds / 2.0,
+            Some(2) => (self.length + seconds) / 2.0,
+            _ => seconds,
+        };
+        Some(((self.offset + done) / self.total).min(1.0))
+    }
 }
 
 impl Export {
@@ -330,13 +391,31 @@ impl Export {
             let second = split_path(&self.destination, &clip.path, 2, self.settings.container);
             let first_stage = self.stage(&first)?;
             let second_stage = self.stage(&second)?;
-            self.encode(clip, 0.0, Some(*at), &first_stage, (*end, 0.0), state)?;
+            let second_length = end - at;
+            self.encode(
+                clip,
+                0.0,
+                Some(*at),
+                &first_stage,
+                ProgressSpan {
+                    total: *end,
+                    offset: 0.0,
+                    length: *at,
+                    part: Some(1),
+                },
+                state,
+            )?;
             self.encode(
                 clip,
                 *at,
-                Some(*end - *at),
+                Some(second_length),
                 &second_stage,
-                (*end, *at),
+                ProgressSpan {
+                    total: *end,
+                    offset: *at,
+                    length: second_length,
+                    part: Some(2),
+                },
                 state,
             )?;
             ensure!(!state.cancelled.load(Relaxed), "Export cancelled.");
@@ -356,13 +435,20 @@ impl Export {
                     0.0,
                     None,
                     &staged,
-                    (clip.duration.unwrap_or(0.0), 0.0),
+                    ProgressSpan::whole(clip.duration.unwrap_or(0.0)),
                     state,
                 )?;
             }
             Edit::Trim { clip, start, end } => {
                 let length = end - start;
-                self.encode(clip, *start, Some(length), &staged, (length, 0.0), state)?;
+                self.encode(
+                    clip,
+                    *start,
+                    Some(length),
+                    &staged,
+                    ProgressSpan::whole(length),
+                    state,
+                )?;
             }
             Edit::Join(clips) => self.join(clips, &staged, state)?,
             Edit::Split { .. } => unreachable!(),
@@ -392,7 +478,7 @@ impl Export {
         start: f64,
         length: Option<f64>,
         staged: &Path,
-        progress: (f64, f64),
+        progress: ProgressSpan,
         state: &ExportState,
     ) -> Result<()> {
         self.finish(staged, progress, state, |final_pass| {
@@ -457,7 +543,7 @@ impl Export {
             })
             .collect::<Result<Vec<_>>>()?;
         let total = frames.iter().sum::<f64>() / 30.0;
-        self.finish(staged, (total, 0.0), state, |final_pass| {
+        self.finish(staged, ProgressSpan::whole(total), state, |final_pass| {
             self.join_command(clips, &frames, final_pass)
         })
     }
@@ -534,7 +620,7 @@ impl Export {
     fn finish(
         &self,
         staged: &Path,
-        (total, offset): (f64, f64),
+        progress: ProgressSpan,
         state: &ExportState,
         build: impl Fn(bool) -> Result<Command>,
     ) -> Result<()> {
@@ -542,7 +628,7 @@ impl Export {
         if !self.video.two_pass {
             self.video.append(&mut final_command, None);
             final_command.arg(staged);
-            return Self::run_command(final_command, (total, offset, 1.0), state);
+            return Self::run_command(final_command, progress, None, state);
         }
 
         let stats_dir =
@@ -556,25 +642,30 @@ impl Export {
         let mut first_command = build(false)?;
         self.video.append(&mut first_command, Some((1, stats)));
         first_command.args(["-f", "null", "-"]);
-        Self::run_command(first_command, (total, offset, 0.5), state)
+        Self::run_command(first_command, progress, Some(1), state)
             .context("Video analysis pass failed")?;
         self.video.append(&mut final_command, Some((2, stats)));
         final_command.arg(staged);
-        let length = match &self.edit {
-            Edit::Split { at, end, .. } if offset > 0.0 => end - at,
-            Edit::Split { at, .. } => *at,
-            _ => total,
-        };
-        Self::run_command(final_command, (total, offset + length / 2.0, 0.5), state)
+        Self::run_command(final_command, progress, Some(2), state)
             .context("Second video pass failed")
     }
 
     fn run_command(
         mut command: Command,
-        (total, offset, scale): (f64, f64, f64),
+        span: ProgressSpan,
+        pass: Option<u8>,
         state: &ExportState,
     ) -> Result<()> {
         ensure!(!state.cancelled.load(Relaxed), "Export cancelled.");
+        {
+            let mut progress = state.progress.lock().expect("export progress lock");
+            progress.frames = 0;
+            progress.part = span.part;
+            progress.pass = pass;
+            if progress.fraction.is_some() {
+                progress.fraction = span.fraction(0.0, pass);
+            }
+        }
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -584,15 +675,31 @@ impl Export {
         let stderr = child.stderr.take().expect("piped stderr");
         let status = thread::scope(|scope| {
             scope.spawn(move || {
+                let mut frames = None;
+                let mut seconds = None;
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if total > 0.0
-                        && let Some(seconds) = line.strip_prefix("out_time_us=")
-                        && let Ok(microseconds) = seconds.parse::<f64>()
-                    {
-                        let fraction = (offset + microseconds / 1_000_000.0 * scale) / total;
-                        state
-                            .progress
-                            .fetch_max(1 + (fraction * 100.0).clamp(0.0, 99.0) as u32, Relaxed);
+                    match line.split_once('=') {
+                        Some(("frame", value)) => frames = value.trim().parse::<u64>().ok(),
+                        Some(("out_time_us", value)) => {
+                            seconds = value
+                                .trim()
+                                .parse::<i64>()
+                                .ok()
+                                .map(|us| us as f64 / 1_000_000.0);
+                        }
+                        Some(("progress", _)) => {
+                            let mut progress = state.progress.lock().expect("export progress lock");
+                            if let Some(frames) = frames.take() {
+                                progress.frames = progress.frames.max(frames);
+                            }
+                            if let Some(fraction) =
+                                seconds.take().and_then(|s| span.fraction(s, pass))
+                            {
+                                progress.fraction =
+                                    Some(fraction.max(progress.fraction.unwrap_or(0.0)));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             });

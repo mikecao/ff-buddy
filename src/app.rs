@@ -460,7 +460,7 @@ impl Recoder {
                 return;
             }
         };
-        let state = Arc::new(ExportState::default());
+        let state = Arc::new(ExportState::new());
         let export = Export {
             edit,
             settings,
@@ -473,7 +473,7 @@ impl Recoder {
         let task = cx.background_spawn(async move { export.run(&worker) });
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let mut last_progress = 0;
+            let mut last_status = None;
             loop {
                 executor.timer(Duration::from_millis(150)).await;
                 let active = this.update(cx, |view, cx| {
@@ -484,9 +484,9 @@ impl Recoder {
                     {
                         return false;
                     }
-                    let progress = state.progress.load(Relaxed);
-                    if progress != last_progress {
-                        last_progress = progress;
+                    let status = (state.progress(), state.elapsed().as_secs());
+                    if Some(status) != last_status {
+                        last_status = Some(status);
                         cx.notify();
                     }
                     true

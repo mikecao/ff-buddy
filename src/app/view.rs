@@ -15,7 +15,9 @@ use gpui_component::{
 
 use super::{BACKGROUND, Metadata, Operation, Outcome, Recoder, Source, TEXT, ToolStatus};
 use crate::FONT_SIZE;
-use crate::media::{AudioCodec, AudioTracks, Container, OutputSettings, Quality, VideoCodec};
+use crate::media::{
+    AudioCodec, AudioTracks, Container, ExportState, OutputSettings, Quality, VideoCodec,
+};
 
 const PANEL: u32 = 0x1a1f22;
 const INSET: u32 = 0x151a1c;
@@ -123,6 +125,39 @@ fn time_label(seconds: f64) -> String {
         label.push_str(decimals.trim_end_matches('0'));
     }
     label
+}
+
+fn export_status(state: &ExportState, cancelling: bool) -> (Option<u32>, String) {
+    let progress = state.progress();
+    let elapsed = state.elapsed().as_secs_f64();
+    let percent = progress
+        .fraction
+        .map(|fraction| (fraction * 100.0).min(99.0) as u32);
+    let mut details = Vec::new();
+    if let Some(part) = progress.part {
+        details.push(format!("Part {part} of 2"));
+    }
+    if let Some(pass) = progress.pass {
+        details.push(format!("Pass {pass} of 2"));
+    }
+    if let Some(percent) = percent {
+        details.push(format!("{percent}%"));
+    }
+    details.push(format!("Frames {}", progress.frames));
+    details.push(format!("Elapsed {}", time_label(elapsed.floor())));
+    if !cancelling {
+        let remaining = progress
+            .fraction
+            .filter(|&fraction| {
+                elapsed >= 1.0 && progress.frames > 0 && fraction > 0.0 && fraction < 1.0
+            })
+            .map_or_else(
+                || "—".to_owned(),
+                |fraction| time_label((elapsed * (1.0 - fraction) / fraction).ceil()),
+            );
+        details.push(format!("Est. remaining {remaining}"));
+    }
+    (percent, details.join("  ·  "))
 }
 
 impl Recoder {
@@ -732,11 +767,7 @@ impl Recoder {
             } else {
                 "Exporting video…"
             };
-            percent = state.progress.load(Relaxed).checked_sub(1);
-            description = percent.map_or_else(
-                || "FFmpeg is processing the video.".to_owned(),
-                |n| format!("{n}%"),
-            );
+            (percent, description) = export_status(state, cancelling);
             action = Some(
                 button("cancel-export", "Cancel", Control::Default, cancelling, cx)
                     .on_click(cx.listener(|view, _, _, cx| view.cancel_export(cx))),
