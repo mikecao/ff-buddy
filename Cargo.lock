@@ -4608,6 +4608,7 @@ name = "recoder"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "gpui",
  "gpui-component",
  "raw-window-handle",

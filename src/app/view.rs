@@ -161,51 +161,6 @@ fn export_status(state: &ExportState, cancelling: bool) -> (Option<u32>, String)
 }
 
 impl Recoder {
-    fn header(&self, cx: &Context<Self>) -> Div {
-        let (status, color) = match &self.tools {
-            ToolStatus::Ready(_) => ("FFmpeg ready", ACCENT),
-            ToolStatus::Checking => ("Checking FFmpeg", MUTED),
-            ToolStatus::Missing(_) => ("FFmpeg unavailable", ALERT),
-        };
-        let mark = horizontal()
-            .size(px(38.0))
-            .rounded(px(9.0))
-            .justify_center()
-            .gap(px(3.0))
-            .bg(rgb(ACCENT))
-            .children([9.0, 17.0, 13.0].map(|height| {
-                div()
-                    .w(px(4.0))
-                    .h(px(height))
-                    .rounded(px(2.0))
-                    .bg(rgb(ACCENT_INK))
-            }));
-        let status = horizontal()
-            .gap_2()
-            .text_color(rgb(color))
-            .child(div().size(px(6.0)).rounded_full().bg(rgb(color)))
-            .child(status);
-        horizontal()
-            .justify_between()
-            .gap_3()
-            .child(
-                horizontal()
-                    .gap_3()
-                    .child(mark)
-                    .child(div().font_weight(FontWeight::BOLD).child("Recoder")),
-            )
-            .child(horizontal().gap_3().child(status).when(
-                matches!(self.tools, ToolStatus::Missing(_)),
-                |row| {
-                    row.child(
-                        button("retry-tools", "Retry", Control::Default, self.locked(), cx)
-                            .small()
-                            .on_click(cx.listener(|view, _, _, cx| view.check_tools(cx))),
-                    )
-                },
-            ))
-    }
-
     fn operations(&self, cx: &Context<Self>) -> Div {
         horizontal()
             .gap_1()
@@ -835,6 +790,12 @@ impl Recoder {
             .py_3()
             .child(status)
             .children(action)
+            .when(matches!(self.tools, ToolStatus::Missing(_)), |bar| {
+                bar.child(
+                    button("retry-tools", "Retry", Control::Default, self.locked(), cx)
+                        .on_click(cx.listener(|view, _, _, cx| view.check_tools(cx))),
+                )
+            })
             .when(self.running.is_none(), |bar| bar.child(export))
     }
 }
@@ -854,7 +815,6 @@ impl Render for Recoder {
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
                 view.add_sources(paths.paths().to_vec(), cx);
             }))
-            .child(self.header(cx))
             .child(self.operations(cx))
             .child(
                 div()
