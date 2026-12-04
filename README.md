@@ -29,9 +29,11 @@ Drop clips into the window or click **Browse files**. Select a clip for **Encode
 | **Remux** | In **Encode**, choose the destination container and set both codecs to **Copy / Mux** to copy the selected streams without re-encoding. Choose **All tracks** to keep every audio track. MKV can also copy subtitles and attachments. |
 | **Trim** | Keeps the section between the start and end times. If Recoder knows the clip’s duration, you can leave the end blank to keep the rest of the clip. |
 | **Split** | Cuts a clip with a known duration at one timestamp and exports two files to the folder you choose. |
-| **Join** | Use the up and down controls to arrange the clips, then combine them into one 1920 × 1080 video at 30 fps. If audio is enabled, Join uses the first audio track from each clip. |
+| **Join** | Use the up and down controls to arrange the clips, then combine them into one video. With **Re-encode**, the output is 1920 × 1080 at 30 fps and uses the first audio track from each clip when audio is enabled. |
 
-Enter timestamps as seconds, `MM:SS`, or `HH:MM:SS`. Fractional seconds are supported, for example `1:23.5`. Trim and Split re-encode to cut at the requested times.
+Enter timestamps as seconds, `MM:SS`, or `HH:MM:SS`. Fractional seconds are supported, for example `1:23.5`. Use **Re-encode** for precise cuts.
+
+For **Trim**, **Split**, or **Join**, select **Processing → Stream copy** to copy the video and all audio tracks without re-encoding. A trim can start at an earlier keyframe, and a split starts its second part at the first keyframe at or after the requested time. Stream-copy joins require matching stream layouts, codecs, time bases, and other stream settings. Choose an output container that supports the copied streams. [FFmpeg concat and segment documentation](https://ffmpeg.org/ffmpeg-formats.html#concat)
 
 Exports show progress and can be cancelled. Recoder protects existing output files from overwrite.
 

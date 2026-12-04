@@ -89,6 +89,7 @@ enum Outcome {
 pub struct Recoder {
     tools: ToolStatus,
     operation: Operation,
+    copy_edit: bool,
     output: OutputSettings,
     encoders: HashMap<VideoCodec, EncoderForm>,
     show_advanced: bool,
@@ -109,6 +110,7 @@ impl Recoder {
         let mut view = Self {
             tools: ToolStatus::Checking,
             operation: Operation::Encode,
+            copy_edit: false,
             output: OutputSettings::default(),
             encoders: HashMap::new(),
             show_advanced: false,
@@ -300,9 +302,20 @@ impl Recoder {
             }
     }
 
+    fn stream_copy_edit(&self) -> bool {
+        self.operation != Operation::Encode && self.copy_edit
+    }
+
     fn output_settings(&self) -> OutputSettings {
-        self.output
-            .for_conversion(self.operation == Operation::Encode)
+        let mut settings = self
+            .output
+            .for_conversion(self.operation == Operation::Encode);
+        if self.stream_copy_edit() {
+            settings.video = VideoCodec::Copy;
+            settings.set_audio(media::AudioCodec::Copy);
+            settings.tracks = AudioTracks::All;
+        }
+        settings
     }
 
     fn edit(&self, cx: &Context<Self>) -> Result<Edit> {
@@ -316,7 +329,7 @@ impl Recoder {
                 })
                 .collect::<Vec<_>>();
             ensure!(
-                clips.iter().all(|clip| clip.duration.is_some()),
+                self.stream_copy_edit() || clips.iter().all(|clip| clip.duration.is_some()),
                 "Every clip needs a known duration to join."
             );
             return Ok(Edit::Join(clips));
@@ -376,9 +389,7 @@ impl Recoder {
             }
         };
         let settings = self.output_settings();
-        if let Edit::Encode(clip) = &edit
-            && let Err(error) = clip.validate_copy(settings)
-        {
+        if let Err(error) = edit.validate_copy(settings) {
             self.report("Check export settings", error);
             cx.notify();
             return;

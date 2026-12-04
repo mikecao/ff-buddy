@@ -1,4 +1,5 @@
 mod output;
+mod stream_copy;
 pub mod video;
 
 pub use output::{AudioCodec, AudioTracks, Container, OutputSettings, Quality, VideoCodec};
@@ -32,6 +33,7 @@ pub struct Clip {
     pub has_extras: bool,
     pub dimensions: (u32, u32),
     pub duration: Option<f64>,
+    streams: Vec<StreamFormat>,
 }
 
 #[derive(Clone)]
@@ -59,7 +61,7 @@ impl Clip {
         }
     }
 
-    pub fn validate_copy(&self, settings: OutputSettings) -> Result<()> {
+    fn validate_copy(&self, settings: OutputSettings) -> Result<()> {
         if settings.container == Container::Webm {
             if settings.video == VideoCodec::Copy
                 && let Some(codec) = &self.video_codec
@@ -97,15 +99,41 @@ struct ProbeFormat {
 
 #[derive(Deserialize)]
 struct Stream {
+    #[serde(flatten)]
+    format: StreamFormat,
+    duration: Option<String>,
+    disposition: Option<Disposition>,
+    tags: Option<StreamTags>,
+    #[serde(default)]
+    side_data_list: Vec<StreamSideData>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+struct StreamFormat {
     index: usize,
     codec_type: Option<String>,
     codec_name: Option<String>,
+    time_base: Option<String>,
+    profile: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
-    duration: Option<String>,
-    disposition: Option<Disposition>,
+    pix_fmt: Option<String>,
+    sample_aspect_ratio: Option<String>,
+    color_space: Option<String>,
+    color_transfer: Option<String>,
+    color_primaries: Option<String>,
+    color_range: Option<String>,
+    sample_rate: Option<String>,
     channels: Option<u32>,
-    tags: Option<StreamTags>,
+    channel_layout: Option<String>,
+    extradata_hash: Option<String>,
+    #[serde(skip)]
+    rotation: i32,
+}
+
+#[derive(Deserialize)]
+struct StreamSideData {
+    rotation: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +142,8 @@ struct StreamTags {
     language: Option<String>,
     #[serde(alias = "TITLE")]
     title: Option<String>,
+    #[serde(alias = "ROTATE")]
+    rotate: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -214,10 +244,14 @@ pub fn probe(path: PathBuf) -> Result<Clip> {
         .args([
             "-v",
             "error",
+            "-show_data_hash",
+            "sha256",
             "-show_entries",
             concat!(
                 "format=duration:stream=index,codec_type,codec_name,width,height,duration,channels",
-                ":stream_disposition=attached_pic:stream_tags=language,title"
+                ",time_base,profile,pix_fmt,sample_aspect_ratio,sample_rate,channel_layout,extradata_hash",
+                ",color_space,color_transfer,color_primaries,color_range",
+                ":stream_disposition=attached_pic:stream_tags=language,title,rotate:stream_side_data_list"
             ),
             "-of",
             "json",
@@ -237,7 +271,7 @@ pub fn probe(path: PathBuf) -> Result<Clip> {
         .streams
         .iter()
         .find(|stream| {
-            stream.codec_type.as_deref() == Some("video")
+            stream.format.codec_type.as_deref() == Some("video")
                 && !stream
                     .disposition
                     .as_ref()
@@ -247,18 +281,18 @@ pub fn probe(path: PathBuf) -> Result<Clip> {
     let audio = metadata
         .streams
         .iter()
-        .filter(|stream| stream.codec_type.as_deref() == Some("audio"))
+        .filter(|stream| stream.format.codec_type.as_deref() == Some("audio"))
         .map(|stream| AudioTrack {
-            index: stream.index,
-            codec: stream.codec_name.clone(),
-            channels: stream.channels,
+            index: stream.format.index,
+            codec: stream.format.codec_name.clone(),
+            channels: stream.format.channels,
             language: stream.tags.as_ref().and_then(|tags| tags.language.clone()),
             title: stream.tags.as_ref().and_then(|tags| tags.title.clone()),
         })
         .collect();
     let has_extras = metadata.streams.iter().any(|stream| {
         matches!(
-            stream.codec_type.as_deref(),
+            stream.format.codec_type.as_deref(),
             Some("subtitle" | "attachment")
         )
     });
@@ -269,12 +303,29 @@ pub fn probe(path: PathBuf) -> Result<Clip> {
         .or_else(|| positive_duration(metadata.format?.duration.as_deref()?));
     Ok(Clip {
         path,
-        video: video.index,
-        video_codec: video.codec_name.clone(),
+        video: video.format.index,
+        video_codec: video.format.codec_name.clone(),
         audio,
         has_extras,
-        dimensions: (video.width.unwrap_or(0), video.height.unwrap_or(0)),
+        dimensions: (
+            video.format.width.unwrap_or(0),
+            video.format.height.unwrap_or(0),
+        ),
         duration,
+        streams: metadata
+            .streams
+            .into_iter()
+            .map(|mut stream| {
+                stream.format.rotation = stream
+                    .side_data_list
+                    .into_iter()
+                    .find_map(|data| data.rotation)
+                    .or_else(|| stream.tags?.rotate?.parse().ok())
+                    .unwrap_or(0)
+                    .rem_euclid(360);
+                stream.format
+            })
+            .collect(),
     })
 }
 
@@ -310,6 +361,20 @@ pub enum Edit {
     Trim { clip: Clip, start: f64, end: f64 },
     Split { clip: Clip, at: f64, end: f64 },
     Join(Vec<Clip>),
+}
+
+impl Edit {
+    pub fn validate_copy(&self, settings: OutputSettings) -> Result<()> {
+        match self {
+            Self::Encode(clip) | Self::Trim { clip, .. } | Self::Split { clip, .. } => {
+                clip.validate_copy(settings)
+            }
+            Self::Join(clips) if settings.video == VideoCodec::Copy => {
+                stream_copy::validate_join(clips, settings)
+            }
+            Self::Join(_) => Ok(()),
+        }
+    }
 }
 
 pub struct Export {
@@ -389,6 +454,9 @@ impl Export {
         if let Edit::Split { clip, at, end } = &self.edit {
             let first = split_path(&self.destination, &clip.path, 1, self.settings.container);
             let second = split_path(&self.destination, &clip.path, 2, self.settings.container);
+            if self.settings.video == VideoCodec::Copy {
+                return self.split_copy(clip, *at, *end, [first, second], state);
+            }
             let first_stage = self.stage(&first)?;
             let second_stage = self.stage(&second)?;
             let second_length = end - at;
@@ -418,12 +486,7 @@ impl Export {
                 },
                 state,
             )?;
-            ensure!(!state.cancelled.load(Relaxed), "Export cancelled.");
-            publish(first_stage, &first)?;
-            publish(second_stage, &second).with_context(|| {
-                format!("Only the first part was saved, at {}", first.display())
-            })?;
-            return Ok(vec![first, second]);
+            return publish_split([first_stage, second_stage], [first, second], state);
         }
 
         let output = &self.destination;
@@ -449,6 +512,9 @@ impl Export {
                     ProgressSpan::whole(length),
                     state,
                 )?;
+            }
+            Edit::Join(clips) if self.settings.video == VideoCodec::Copy => {
+                self.join_copy(clips, &staged, state)?;
             }
             Edit::Join(clips) => self.join(clips, &staged, state)?,
             Edit::Split { .. } => unreachable!(),
@@ -507,14 +573,8 @@ impl Export {
         if start > 0.0 {
             command.arg("-ss").arg(ffmpeg_time(start));
         }
-        command
-            .arg("-i")
-            .arg(&clip.path)
-            .arg("-map")
-            .arg(format!("0:{}", clip.video));
-        for track in tracks {
-            command.arg("-map").arg(format!("0:{}", track.index));
-        }
+        command.arg("-i").arg(&clip.path);
+        map_video_and_audio(&mut command, clip, tracks);
         if copy_extras {
             command.args([
                 "-map", "0:s?", "-map", "0:t?", "-c:s", "copy", "-c:t", "copy",
@@ -525,6 +585,8 @@ impl Export {
         }
         if self.settings.video != VideoCodec::Copy {
             command.args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]);
+        } else if start > 0.0 {
+            command.args(["-avoid_negative_ts", "make_zero"]);
         }
         if final_pass {
             self.settings
@@ -628,7 +690,7 @@ impl Export {
         if !self.video.two_pass {
             self.video.append(&mut final_command, None);
             final_command.arg(staged);
-            return Self::run_command(final_command, progress, None, state);
+            return Self::run_command(final_command, progress, None, state).map(drop);
         }
 
         let stats_dir =
@@ -647,7 +709,8 @@ impl Export {
         self.video.append(&mut final_command, Some((2, stats)));
         final_command.arg(staged);
         Self::run_command(final_command, progress, Some(2), state)
-            .context("Second video pass failed")
+            .context("Second video pass failed")?;
+        Ok(())
     }
 
     fn run_command(
@@ -655,7 +718,7 @@ impl Export {
         span: ProgressSpan,
         pass: Option<u8>,
         state: &ExportState,
-    ) -> Result<()> {
+    ) -> Result<String> {
         ensure!(!state.cancelled.load(Relaxed), "Export cancelled.");
         {
             let mut progress = state.progress.lock().expect("export progress lock");
@@ -735,7 +798,7 @@ impl Export {
         if !exit.success() {
             bail!("FFmpeg exited with {exit}.\n{}", status.1);
         }
-        Ok(())
+        Ok(status.1)
     }
 }
 
@@ -752,6 +815,25 @@ fn publish(staged: TempPath, destination: &Path) -> Result<()> {
     staged
         .persist_noclobber(destination)
         .with_context(|| format!("Could not save {}", destination.display()))
+}
+
+fn publish_split(
+    [first_stage, second_stage]: [TempPath; 2],
+    [first, second]: [PathBuf; 2],
+    state: &ExportState,
+) -> Result<Vec<PathBuf>> {
+    ensure!(!state.cancelled.load(Relaxed), "Export cancelled.");
+    publish(first_stage, &first)?;
+    publish(second_stage, &second)
+        .with_context(|| format!("Only the first part was saved, at {}", first.display()))?;
+    Ok(vec![first, second])
+}
+
+fn map_video_and_audio(command: &mut Command, clip: &Clip, tracks: &[AudioTrack]) {
+    command.arg("-map").arg(format!("0:{}", clip.video));
+    for track in tracks {
+        command.arg("-map").arg(format!("0:{}", track.index));
+    }
 }
 
 fn ffmpeg(abort_on: &str) -> Command {

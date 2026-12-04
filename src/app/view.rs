@@ -395,7 +395,6 @@ impl Recoder {
         div()
             .flex()
             .flex_col()
-            .flex_1()
             .min_w_0()
             .gap_1()
             .child(caption(label))
@@ -560,6 +559,7 @@ impl Recoder {
         let label = format!("{} settings", self.operation.label());
         let settings = self.output_settings();
         let allow_copy = self.operation == Operation::Encode;
+        let stream_copy = self.stream_copy_edit();
         panel()
             .id("settings")
             .w(px(355.0))
@@ -578,12 +578,12 @@ impl Recoder {
                 card.child(
                     horizontal()
                         .gap_2()
-                        .child(self.time_input("Start time", &self.start))
-                        .child(self.time_input("End time", &self.end)),
+                        .child(self.time_input("Start time", &self.start).flex_1())
+                        .child(self.time_input("End time", &self.end).flex_1()),
                 )
             })
             .when(self.operation == Operation::Split, |card| {
-                card.child(self.time_input("Split at", &self.split_at))
+                card.child(self.time_input("Split at", &self.split_at).flex_shrink_0())
             })
             .when(
                 matches!(self.operation, Operation::Trim | Operation::Split),
@@ -596,19 +596,26 @@ impl Recoder {
                 },
             )
             .child(div().flex().flex_col().gap_2()
+                .when(!allow_copy, |group| {
+                    group.child(setting_row("Processing", self.option_menu(
+                        "edit-processing", stream_copy,
+                        [(false, "Re-encode".to_owned()), (true, "Stream copy".to_owned())],
+                        |view, copy| view.copy_edit = copy, cx,
+                    )))
+                })
                 .child(setting_row("Container", self.option_menu(
                     "container", settings.container,
                     Container::ALL.into_iter().map(|container| (container, container.label().to_owned())),
                     |view, container| view.output.set_container(container), cx,
                 )))
-                .child(setting_row("Video codec", self.option_menu(
+                .when(!stream_copy, |group| group.child(setting_row("Video codec", self.option_menu(
                     "video-codec", settings.video,
                     VideoCodec::ALL.into_iter()
                         .filter(|codec| settings.container.supports_video(*codec) && (allow_copy || *codec != VideoCodec::Copy))
                         .filter(|codec| self.has_video_encoder(*codec))
                         .map(|codec| (codec, codec.label().to_owned())),
                     |view, codec| view.output.video = codec, cx,
-                )))
+                ))))
                 .children(self.output_depth_setting(settings.video, cx))
                 .when(matches!(settings.video, VideoCodec::Vp9 | VideoCodec::Av1), |group| {
                     group.child(setting_row("Video quality", self.option_menu(
@@ -621,8 +628,10 @@ impl Recoder {
                     group.child(self.encoder_settings(settings, cx))
                 })
             )
-            .child(div().h(px(1.0)).flex_shrink_0().bg(rgb(BORDER)))
-            .child(self.audio_settings(settings, cx))
+            .when(!stream_copy, |card| {
+                card.child(div().h(px(1.0)).flex_shrink_0().bg(rgb(BORDER)))
+                    .child(self.audio_settings(settings, cx))
+            })
             .when(
                 allow_copy && settings.container == Container::Mkv && selected.is_some_and(|clip| clip.has_extras),
                 |card| card.child(setting_row("Subtitles & attachments", self.option_menu(
@@ -631,8 +640,17 @@ impl Recoder {
                     |view, copy| view.output.copy_extras = copy, cx,
                 ))),
             )
-            .when(self.operation == Operation::Join, |card| {
+            .when(self.operation == Operation::Join && !stream_copy, |card| {
                 card.child(caption("Fitted to 1920 × 1080 at 30 fps. Join uses the first audio track of each clip."))
+            })
+            .when(stream_copy, |card| {
+                let hint = match self.operation {
+                    Operation::Trim => "Trim can start at an earlier keyframe.",
+                    Operation::Split => "Split uses the first keyframe at or after the requested time.",
+                    Operation::Join => "All clips must have matching stream layouts and compatible video and audio settings.",
+                    Operation::Encode => unreachable!(),
+                };
+                card.child(caption(format!("Copies video and all audio tracks. {hint}")))
             })
     }
 
@@ -720,6 +738,8 @@ impl Recoder {
             let cancelling = state.cancelled.load(Relaxed);
             title = if cancelling {
                 "Cancelling export…"
+            } else if self.stream_copy_edit() {
+                "Copying streams…"
             } else {
                 "Exporting video…"
             };
