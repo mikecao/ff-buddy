@@ -14,10 +14,12 @@ ffmpeg -version
 ffprobe -version
 git clone https://github.com/mikecao/recoder.git
 cd recoder
-cargo run --locked
+cargo dev
 ```
 
-If you already have the source, run `cargo run --locked` from that directory.
+If you already have the source, run `cargo dev` from that directory.
+
+Run `cargo release` to build `target\release\recoder.exe`. If GPUI cannot find `fxc.exe`, set `GPUI_FXC_PATH` to the full path to `fxc.exe` in your Windows SDK and rerun the build.
 
 ## Work with videos
 
