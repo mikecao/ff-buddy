@@ -60,7 +60,7 @@ impl Export {
             "That output already exists. Choose another folder."
         );
         let folder = Builder::new()
-            .prefix(".recoder-")
+            .prefix(".ff-buddy-")
             .tempdir_in(&self.destination)
             .context("Could not create a temporary folder for the split")?;
         let extension = self.settings.container.extension();

@@ -86,7 +86,7 @@ enum Outcome {
     Problem(&'static str, String),
 }
 
-pub struct Recoder {
+pub struct FfBuddy {
     tools: ToolStatus,
     operation: Operation,
     copy_edit: bool,
@@ -105,7 +105,7 @@ pub struct Recoder {
     outcome: Outcome,
 }
 
-impl Recoder {
+impl FfBuddy {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
             tools: ToolStatus::Checking,

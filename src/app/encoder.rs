@@ -20,7 +20,7 @@ use crate::{
 };
 
 use super::{
-    Operation, Outcome, Recoder, ToolStatus,
+    FfBuddy, Operation, Outcome, ToolStatus,
     view::{self, button, caption, horizontal, setting_row},
 };
 
@@ -42,7 +42,7 @@ impl EncoderForm {
     }
 }
 
-impl Recoder {
+impl FfBuddy {
     pub(super) fn has_video_encoder(&self, codec: VideoCodec) -> bool {
         match &self.tools {
             ToolStatus::Ready(tools) => tools.has_encoder(codec),

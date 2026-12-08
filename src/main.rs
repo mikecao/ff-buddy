@@ -5,13 +5,14 @@ mod media;
 
 use std::borrow::Cow;
 
-use app::Recoder;
+use app::FfBuddy;
 use gpui::{
     AppContext as _, Application, Bounds, Pixels, TitlebarOptions, WindowBounds, WindowOptions, px,
     size,
 };
 use gpui_component::{Root, Theme, ThemeMode};
 
+const APP_NAME: &str = env!("CARGO_PKG_NAME");
 const FONT_SIZE: Pixels = px(12.0);
 const JETBRAINS_MONO: [&[u8]; 3] = [
     include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
@@ -50,25 +51,25 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(820.0), px(580.0))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Recoder".into()),
+                    title: Some(APP_NAME.into()),
                     ..Default::default()
                 }),
-                app_id: Some("recoder".to_owned()),
+                app_id: Some(APP_NAME.to_owned()),
                 ..Default::default()
             },
             |window, cx| {
                 #[cfg(windows)]
                 set_dark_titlebar(window);
-                let view = cx.new(|cx| Recoder::new(window, cx));
+                let view = cx.new(|cx| FfBuddy::new(window, cx));
                 let weak = view.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
-                    weak.update(cx, Recoder::can_close).unwrap_or(true)
+                    weak.update(cx, FfBuddy::can_close).unwrap_or(true)
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             },
         );
         if let Err(error) = result {
-            eprintln!("Could not open Recoder: {error:#}");
+            eprintln!("Could not open {APP_NAME}: {error:#}");
             cx.quit();
         }
         cx.activate(true);

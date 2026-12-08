@@ -13,7 +13,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
-use super::{BACKGROUND, Metadata, Operation, Outcome, Recoder, Source, TEXT, ToolStatus};
+use super::{BACKGROUND, FfBuddy, Metadata, Operation, Outcome, Source, TEXT, ToolStatus};
 use crate::FONT_SIZE;
 use crate::media::{
     AudioCodec, AudioTracks, Container, ExportState, OutputSettings, Quality, VideoCodec,
@@ -160,7 +160,7 @@ fn export_status(state: &ExportState, cancelling: bool) -> (Option<u32>, String)
     (percent, details.join("  ·  "))
 }
 
-impl Recoder {
+impl FfBuddy {
     fn operations(&self, cx: &Context<Self>) -> Div {
         horizontal()
             .gap_1()
@@ -821,7 +821,7 @@ impl Recoder {
     }
 }
 
-impl Render for Recoder {
+impl Render for FfBuddy {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_encoder_form(window, cx);
         div()

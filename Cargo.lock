@@ -1679,6 +1679,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ff-buddy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "gpui",
+ "gpui-component",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4601,21 +4616,6 @@ dependencies = [
  "bytemuck",
  "font-types",
  "once_cell",
-]
-
-[[package]]
-name = "recoder"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "embed-resource",
- "gpui",
- "gpui-component",
- "raw-window-handle",
- "serde",
- "serde_json",
- "tempfile",
- "windows 0.61.3",
 ]
 
 [[package]]

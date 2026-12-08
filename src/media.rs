@@ -531,7 +531,7 @@ impl Export {
         );
         let folder = destination.parent().context("Choose an output folder")?;
         Ok(Builder::new()
-            .prefix(".recoder-")
+            .prefix(".ff-buddy-")
             .suffix(&format!(".{}", self.settings.container.extension()))
             .tempfile_in(folder)
             .with_context(|| format!("Could not create a temporary file in {}", folder.display()))?
