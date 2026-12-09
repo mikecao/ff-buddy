@@ -262,6 +262,14 @@ impl FfBuddy {
         cx.notify();
     }
 
+    fn clear_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked() || self.sources.is_empty() {
+            return;
+        }
+        self.sources.clear();
+        self.select(None, window, cx);
+    }
+
     fn move_source(&mut self, id: usize, step: isize, cx: &mut Context<Self>) {
         if let Some(index) = self.sources.iter().position(|source| source.id == id)
             && let Some(target) = index.checked_add_signed(step)

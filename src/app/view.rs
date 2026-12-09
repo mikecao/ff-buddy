@@ -357,6 +357,15 @@ impl FfBuddy {
 
     fn source_panel(&self, cx: &Context<Self>) -> Div {
         let count = self.sources.len();
+        let clear = button(
+            "clear-sources",
+            "Clear all",
+            Control::Default,
+            count == 0 || self.locked(),
+            cx,
+        )
+        .small()
+        .on_click(cx.listener(|view, _, window, cx| view.clear_sources(window, cx)));
         panel()
             .flex_1()
             .min_w_0()
@@ -364,12 +373,18 @@ impl FfBuddy {
             .child(
                 horizontal()
                     .justify_between()
+                    .gap_2()
                     .child(panel_heading("Source files"))
-                    .child(caption(if count == 1 {
-                        "1 file".to_owned()
-                    } else {
-                        format!("{count} files")
-                    })),
+                    .child(
+                        horizontal()
+                            .gap_2()
+                            .child(caption(if count == 1 {
+                                "1 file".to_owned()
+                            } else {
+                                format!("{count} files")
+                            }))
+                            .child(clear),
+                    ),
             )
             .child(self.drop_zone(cx))
             .when(count > 0, |card| {
